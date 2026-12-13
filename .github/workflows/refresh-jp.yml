@@ -1,0 +1,47 @@
+name: Refresh JP subscription
+
+on:
+  workflow_dispatch:
+  schedule:
+    # Every 3 hours, offset from the top of the hour (GitHub delays/drops
+    # scheduled runs under load, especially at :00).
+    - cron: "17 */3 * * *"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: refresh-jp-subscription
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out main (generator + workflow live here)
+        uses: actions/checkout@v4
+
+      - name: Generate Japan-only Mihomo subscription
+        # build_clash.py is stdlib-only (no pip install). It exits non-zero
+        # and leaves any previous output untouched if the VPN Gate list is
+        # unreachable or the JP pool comes up empty, so a bad run cannot
+        # overwrite a good subscription.
+        run: python3 scripts/build_clash.py --country JP --out vpngate-jp.yaml
+
+      - name: Publish to orphan "sub" branch (single commit, no history bloat)
+        run: |
+          set -euo pipefail
+          test -s vpngate-jp.yaml
+          grep -q '^proxies:' vpngate-jp.yaml
+          mkdir -p /tmp/sub && cp vpngate-jp.yaml /tmp/sub/
+          date -u +%FT%TZ > /tmp/sub/last-refresh.txt
+          cd /tmp/sub
+          git init -q -b sub
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add vpngate-jp.yaml last-refresh.txt
+          git commit -qm "Refresh JP subscription $(cat last-refresh.txt)"
+          git push -qf "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" sub
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
